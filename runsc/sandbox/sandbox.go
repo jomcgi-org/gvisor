@@ -1705,7 +1705,13 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 				return err
 			}
 			log.Warningf("Cannot read inherited CPU limits: %v", err)
+			if conf.CPUNum > 0 {
+				cmd.Args = append(cmd.Args, "--cpu-num", strconv.Itoa(conf.CPUNum))
+			}
 		} else {
+			if conf.CPUNum > 0 {
+				cpuNum = conf.CPUNum
+			}
 			cmd.Args = append(cmd.Args, "--cpu-num", strconv.Itoa(cpuNum))
 			if s.CPULimits != nil {
 				cmd.Args = append(cmd.Args, "--lifecycle-cpu-num", strconv.Itoa(s.CPULimits.lifecycleCPUNum(cgCPUNum)))
@@ -1718,6 +1724,8 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 				cmd.Args = append(cmd.Args, "--cpu-period", strconv.FormatInt(cpuPeriod, 10))
 			}
 		}
+	} else if conf.CPUNum > 0 {
+		cmd.Args = append(cmd.Args, "--cpu-num", strconv.Itoa(conf.CPUNum))
 	}
 
 	if s.CgroupJSON.Cgroup != nil {
