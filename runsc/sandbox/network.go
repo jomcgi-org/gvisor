@@ -564,48 +564,123 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 		return 0, nil, fmt.Errorf("unknown XDP mode: %v", conf.XDP.Mode)
 	}
 
+	args, primaryMTU, cleanup, err := linksAndRoutesFromNS(nsPath, conf, disableIPv6, excludeRDMADevices, udsFile)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer cleanup()
+
+	args.IsRestore = isRestore
+	log.Debugf("Setting up network, config: %+v", args)
+	if err := conn.Call(sentryapi.ContMgrSetNetworkArgs, &args, nil); err != nil {
+		return 0, nil, fmt.Errorf("creating links and routes: %w", err)
+	}
+
+	return primaryMTU, slowLinkFiles(&args), nil
+}
+
+// ForkNetworkArgs scrapes the interfaces and routes of the net namespace at
+// nsPath, like the network setup of a normal sandbox, and returns the
+// arguments that configure a sandbox forked from a template with them. The
+// addresses are removed from the host interfaces, which stay in the namespace.
+// The caller owns the files in FilePayload and must close them once the
+// forked sandbox has started or failed to start.
+//
+// The namespace must not be the root network namespace. Only
+// --network=sandbox with the default XDP mode and without a network proxy is
+// supported, because the other modes need the sandbox boot process.
+func ForkNetworkArgs(conf *config.Config, nsPath string, disableIPv6 bool) (*sentryapi.CreateLinksAndRoutesArgs, error) {
+	if nsPath == "" {
+		return nil, fmt.Errorf("network namespace path must be provided")
+	}
+	if conf.Network != config.NetworkSandbox {
+		return nil, fmt.Errorf("a network namespace needs --network=sandbox (got %v)", conf.Network)
+	}
+	if conf.XDP.Mode != config.XDPModeOff {
+		return nil, fmt.Errorf("a network namespace for a forked sandbox needs the default XDP mode (got %v)", conf.XDP.Mode)
+	}
+	if conf.UseNetworkProxy() {
+		return nil, fmt.Errorf("a network namespace for a forked sandbox does not support the network proxy")
+	}
+	args, _, cleanup, err := linksAndRoutesFromNS(nsPath, conf, disableIPv6, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	cleanup()
+	return &args, nil
+}
+
+// linksAndRoutesFromNS joins the net namespace at nsPath, scrapes its
+// interfaces, removes their addresses from the host and returns the arguments
+// that create them in a sandbox, including the sockets for the links. The
+// returned cleanup function closes files that args refers to but that the
+// caller of linksAndRoutesFromNS must not hand over.
+func linksAndRoutesFromNS(nsPath string, conf *config.Config, disableIPv6, excludeRDMADevices bool, udsFile *os.File) (args sentryapi.CreateLinksAndRoutesArgs, primaryMTU int, cleanup func(), err error) {
+	noop := func() {}
 	// Join the network namespace that we will be copying.
 	restore, err := joinNetNS(nsPath)
 	if err != nil {
-		return 0, nil, err
+		return args, 0, noop, err
 	}
 	defer restore()
 
 	isRoot, err := isRootNetNS()
 	if err != nil {
-		return 0, nil, err
+		return args, 0, noop, err
 	}
 	if isRoot {
-		return 0, nil, fmt.Errorf("cannot run with network enabled in root network namespace")
+		return args, 0, noop, fmt.Errorf("cannot run with network enabled in root network namespace")
 	}
 
 	// Collect addresses and routes from the interfaces.
-	args, err := collectLinksAndRoutes(conf, disableIPv6, excludeRDMADevices)
+	args, err = collectLinksAndRoutes(conf, disableIPv6, excludeRDMADevices)
 	if err != nil {
-		return 0, nil, err
+		return args, 0, noop, err
 	}
 
-	var primaryIface string
+	var (
+		primaryIface string
+		ownedUDS     *os.File
+	)
+	cleanup = noop
 	if conf.UseNetworkProxy() {
 		primaryIface, err = primaryInterface(&args)
 		if err != nil {
-			return 0, nil, fmt.Errorf("finding primary interface for network proxy: %w", err)
+			return args, 0, noop, fmt.Errorf("finding primary interface for network proxy: %w", err)
 		}
 		if udsFile == nil {
 			// An external peer owns the other end of the link, so there is no
 			// netgofer to spawn and no host-side FD for us to retain. The
 			// external proxy is responsible for enforcing any egress policy.
-			udsFile, err = dialExternalUDS(conf.NetworkProxyPath)
+			ownedUDS, err = dialExternalUDS(conf.NetworkProxyPath)
 			if err != nil {
-				return 0, nil, fmt.Errorf("dialing external UDS: %w", err)
+				return args, 0, noop, fmt.Errorf("dialing external UDS: %w", err)
 			}
-			defer udsFile.Close()
+			udsFile = ownedUDS
+			cleanup = func() { ownedUDS.Close() }
 		}
 	}
+	// Do not leave a socket open if a later step fails.
+	succeeded := false
+	defer func() {
+		if succeeded {
+			return
+		}
+		if ownedUDS != nil {
+			ownedUDS.Close()
+		}
+		for _, f := range args.FilePayload.Files {
+			if f == udsFile && ownedUDS == nil {
+				continue
+			}
+			f.Close()
+		}
+		args.FilePayload.Files = nil
+	}()
 
 	for i := range args.XDPLinks {
 		if err := removeLinkAddresses(args.XDPLinks[i].Name, args.XDPLinks[i].Addresses); err != nil {
-			return 0, nil, fmt.Errorf("removing link addresses for interface %q: %w", args.XDPLinks[i].Name, err)
+			return args, 0, noop, fmt.Errorf("removing link addresses for interface %q: %w", args.XDPLinks[i].Name, err)
 		}
 	}
 	for i := range args.FDBasedLinks {
@@ -615,7 +690,7 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 			continue
 		}
 		if err := removeLinkAddresses(args.FDBasedLinks[i].Name, args.FDBasedLinks[i].Addresses); err != nil {
-			return 0, nil, fmt.Errorf("removing link addresses for interface %q: %w", args.FDBasedLinks[i].Name, err)
+			return args, 0, noop, fmt.Errorf("removing link addresses for interface %q: %w", args.FDBasedLinks[i].Name, err)
 		}
 	}
 
@@ -623,16 +698,15 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 		link := &args.XDPLinks[i]
 		iface, err := net.InterfaceByName(link.Name)
 		if err != nil {
-			return 0, nil, fmt.Errorf("getting interface by name %q: %w", link.Name, err)
+			return args, 0, noop, fmt.Errorf("getting interface by name %q: %w", link.Name, err)
 		}
 		xdpSockFDs, err := createSocketXDP(*iface)
 		if err != nil {
-			return 0, nil, fmt.Errorf("failed to create XDP socket: %v", err)
+			return args, 0, noop, fmt.Errorf("failed to create XDP socket: %v", err)
 		}
 		args.FilePayload.Files = append(args.FilePayload.Files, xdpSockFDs...)
 	}
 
-	var primaryMTU int
 	for i := range args.FDBasedLinks {
 		link := &args.FDBasedLinks[i]
 		if conf.UseNetworkProxy() && link.Name == primaryIface {
@@ -642,11 +716,11 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 		} else {
 			iface, err := net.InterfaceByName(link.Name)
 			if err != nil {
-				return 0, nil, fmt.Errorf("getting interface by name %q: %w", link.Name, err)
+				return args, 0, noop, fmt.Errorf("getting interface by name %q: %w", link.Name, err)
 			}
 			ifaceLink, err := netlink.LinkByName(link.Name)
 			if err != nil {
-				return 0, nil, fmt.Errorf("getting link for interface %q: %w", link.Name, err)
+				return args, 0, noop, fmt.Errorf("getting link for interface %q: %w", link.Name, err)
 			}
 
 			log.Debugf("Setting up network channels")
@@ -655,13 +729,14 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 				log.Debugf("Creating Channel %d", j)
 				socketEntry, err := createSocket(*iface, ifaceLink, conf.HostGSO)
 				if err != nil {
-					return 0, nil, fmt.Errorf("failed to createSocket for %s : %w", link.Name, err)
+					return args, 0, noop, fmt.Errorf("failed to createSocket for %s : %w", link.Name, err)
 				}
 				if j == 0 {
 					link.GSOMaxSize = socketEntry.gsoMaxSize
 				} else {
 					if link.GSOMaxSize != socketEntry.gsoMaxSize {
-						return 0, nil, fmt.Errorf("inconsistent gsoMaxSize %d and %d when creating multiple channels for same interface: %s",
+						socketEntry.deviceFile.Close()
+						return args, 0, noop, fmt.Errorf("inconsistent gsoMaxSize %d and %d when creating multiple channels for same interface: %s",
 							link.GSOMaxSize, socketEntry.gsoMaxSize, link.Name)
 					}
 				}
@@ -676,16 +751,10 @@ func createInterfacesAndRoutesFromNS(conn *urpc.Client, nsPath string, conf *con
 		}
 	}
 	if err := pcapAndNAT(&args, conf); err != nil {
-		return 0, nil, err
+		return args, 0, noop, err
 	}
-
-	args.IsRestore = isRestore
-	log.Debugf("Setting up network, config: %+v", args)
-	if err := conn.Call(sentryapi.ContMgrSetNetworkArgs, &args, nil); err != nil {
-		return 0, nil, fmt.Errorf("creating links and routes: %w", err)
-	}
-
-	return primaryMTU, slowLinkFiles(&args), nil
+	succeeded = true
+	return args, primaryMTU, cleanup, nil
 }
 
 // startProxy spawns the netgofer subprocess. In passt mode (s.PasstBinary is
