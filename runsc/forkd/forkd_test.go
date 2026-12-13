@@ -381,20 +381,57 @@ func TestSeedRejectsBadRequests(t *testing.T) {
 	path, digest := writeImage(t, e.dir, "g", 0444)
 	good := SeedRequest{SeedID: "s", Image: path, ImageSHA256: digest, Args: []string{"/a"}}
 	for name, mutate := range map[string]func(*SeedRequest){
-		"bad id":       func(r *SeedRequest) { r.SeedID = "../x" },
-		"no args":      func(r *SeedRequest) { r.Args = nil },
-		"rel image":    func(r *SeedRequest) { r.Image = "image" },
-		"rel cwd":      func(r *SeedRequest) { r.Cwd = "work" },
-		"bad env":      func(r *SeedRequest) { r.Env = []string{"nope"} },
-		"workers":      func(r *SeedRequest) { r.Workers = 99 },
-		"tmpfs root":   func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/"}} },
-		"tmpfs dotdot": func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/a/../b"}} },
-		"tmpfs twice":  func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/a"}, {Path: "/a"}} },
+		"bad id":               func(r *SeedRequest) { r.SeedID = "../x" },
+		"no args":              func(r *SeedRequest) { r.Args = nil },
+		"rel image":            func(r *SeedRequest) { r.Image = "image" },
+		"rel cwd":              func(r *SeedRequest) { r.Cwd = "work" },
+		"bad env":              func(r *SeedRequest) { r.Env = []string{"nope"} },
+		"workers":              func(r *SeedRequest) { r.Workers = 99 },
+		"tmpfs root":           func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/"}} },
+		"tmpfs dotdot":         func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/a/../b"}} },
+		"tmpfs twice":          func(r *SeedRequest) { r.Tmpfs = []Tmpfs{{Path: "/a"}, {Path: "/a"}} },
+		"root overlay too low": func(r *SeedRequest) { r.RootOverlaySizeBytes = MinRootOverlaySizeBytes - 1 },
+		"root overlay too big": func(r *SeedRequest) { r.RootOverlaySizeBytes = MaxRootOverlaySizeBytes + 1 },
 	} {
 		req := good
 		mutate(&req)
 		if _, err := e.client.Seed(&req); codeOf(err) != CodeInvalidArgument {
 			t.Errorf("%s: Seed = %v, want invalid_argument", name, err)
+		}
+	}
+}
+
+func TestSeedRootOverlaySizeBytes(t *testing.T) {
+	e := newEnv(t, nil)
+	path, digest := writeImage(t, e.dir, "overlay rootfs", 0444)
+
+	// Zero leaves root overlay disabled.
+	if _, err := e.client.Seed(&SeedRequest{
+		SeedID:      "s-ro",
+		Image:       path,
+		ImageSHA256: digest,
+		Args:        []string{"/a"},
+	}); err != nil {
+		t.Fatalf("Seed(0): %v", err)
+	}
+	if got := e.rt.templates[0].spec.RootOverlaySizeBytes; got != 0 {
+		t.Errorf("TemplateSpec.RootOverlaySizeBytes = %d, want 0", got)
+	}
+
+	// Minimum and maximum bounds are accepted and wired to TemplateSpec.
+	for i, want := range []uint64{MinRootOverlaySizeBytes, 2 << 30, MaxRootOverlaySizeBytes} {
+		id := fmt.Sprintf("s-ovl-%d", i)
+		if _, err := e.client.Seed(&SeedRequest{
+			SeedID:               id,
+			Image:                path,
+			ImageSHA256:          digest,
+			Args:                 []string{"/a"},
+			RootOverlaySizeBytes: want,
+		}); err != nil {
+			t.Fatalf("Seed(%d): %v", want, err)
+		}
+		if got := e.rt.templates[i+1].spec.RootOverlaySizeBytes; got != want {
+			t.Errorf("Seed(%d): TemplateSpec.RootOverlaySizeBytes = %d, want %d", want, got, want)
 		}
 	}
 }

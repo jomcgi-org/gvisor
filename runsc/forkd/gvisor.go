@@ -137,6 +137,15 @@ func (r *GVisorRuntime) CreateTemplate(ts TemplateSpec) (Template, error) {
 			sentryapi.RootfsPrefix + "overlay": config.NoOverlay.String(),
 		},
 	}
+	if ts.RootOverlaySizeBytes > 0 {
+		overlayDir := filepath.Join(ts.Dir, "overlay")
+		if err := os.MkdirAll(overlayDir, 0700); err != nil {
+			return nil, err
+		}
+		spec.Root.Readonly = false
+		spec.Annotations[sentryapi.RootfsPrefix+"overlay"] = config.AnonOverlayPrefix + overlayDir
+		spec.Annotations[sentryapi.RootfsPrefix+"options"] = "size=" + strconv.FormatUint(ts.RootOverlaySizeBytes, 10)
+	}
 	if ts.CgroupPath != "" {
 		// runsc keeps the limits of a cgroup that already exists and sizes the
 		// guest's memory from its memory.max.
