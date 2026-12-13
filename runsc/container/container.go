@@ -1699,7 +1699,13 @@ func (c *Container) createGoferFilestoresIn(goferRootfs string, ovlConf config.O
 	var goferFilestores []*os.File
 	// Handle rootfs first.
 	rootfsConf := c.GoferMountConfs[0]
-	filestore, err := c.createGoferFilestore(goferRootfs, ovlConf, rootfsConf, c.Spec.Root.Path, mountHints)
+	rootOverlayMedium := ovlConf.Medium()
+	if rootfsHint, err := sentryapi.NewRootfsHint(c.Spec); err != nil {
+		return nil, err
+	} else if rootfsHint != nil && rootfsHint.Overlay.IsBackedByAnon() {
+		rootOverlayMedium = rootfsHint.Overlay
+	}
+	filestore, err := c.createGoferFilestore(goferRootfs, rootOverlayMedium, rootfsConf, c.Spec.Root.Path, mountHints)
 	if err != nil {
 		return nil, err
 	}
@@ -1715,7 +1721,7 @@ func (c *Container) createGoferFilestoresIn(goferRootfs string, ovlConf config.O
 		}
 		mountConf := c.GoferMountConfs[mountIdx]
 		mountIdx++
-		filestore, err := c.createGoferFilestore(goferRootfs, ovlConf, mountConf, m.Source, mountHints)
+		filestore, err := c.createGoferFilestore(goferRootfs, ovlConf.Medium(), mountConf, m.Source, mountHints)
 		if err != nil {
 			return nil, err
 		}
@@ -1731,7 +1737,7 @@ func (c *Container) createGoferFilestoresIn(goferRootfs string, ovlConf config.O
 	return goferFilestores, nil
 }
 
-func (c *Container) createGoferFilestore(goferRootfs string, ovlConf config.Overlay2, goferConf specutils.GoferMountConf, mountSrc string, mountHints *sentryapi.PodMountHints) (*os.File, error) {
+func (c *Container) createGoferFilestore(goferRootfs string, overlayMedium config.OverlayMedium, goferConf specutils.GoferMountConf, mountSrc string, mountHints *sentryapi.PodMountHints) (*os.File, error) {
 	if !goferConf.IsFilestorePresent() {
 		return nil, nil
 	}
@@ -1739,7 +1745,10 @@ func (c *Container) createGoferFilestore(goferRootfs string, ovlConf config.Over
 	case specutils.SelfOverlay:
 		return c.createGoferFilestoreInSelf(goferRootfs, mountSrc, mountHints)
 	case specutils.AnonOverlay:
-		return c.createGoferFilestoreInDir(goferRootfs, ovlConf.Medium().HostFileDir())
+		if !overlayMedium.IsBackedByAnon() {
+			return nil, fmt.Errorf("anonymous overlay for %q has non-anonymous overlay medium %q", mountSrc, overlayMedium)
+		}
+		return c.createGoferFilestoreInDir(goferRootfs, overlayMedium.HostFileDir())
 	default:
 		return nil, fmt.Errorf("unexpected upper layer with filestore %s", goferConf)
 	}

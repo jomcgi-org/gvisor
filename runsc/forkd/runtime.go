@@ -43,14 +43,15 @@ type TemplateSpec struct {
 	// default cgroup.
 	CgroupPath string
 
-	Args             []string
-	Env              []string
-	Cwd              string
-	UID, GID         uint32
-	DropCapabilities bool
-	Tmpfs            []Tmpfs
-	Workers          int
-	CPUs             int
+	Args                 []string
+	Env                  []string
+	Cwd                  string
+	UID, GID             uint32
+	DropCapabilities     bool
+	Tmpfs                []Tmpfs
+	RootOverlaySizeBytes uint64
+	Workers              int
+	CPUs                 int
 
 	// Stdout and Stderr are append-only files for the template's output.
 	Stdout, Stderr *os.File

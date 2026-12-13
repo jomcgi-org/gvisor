@@ -49,6 +49,12 @@ const ProtocolVersion = 2
 // environment entries, never request bodies.
 const MaxFrameBytes = 1 << 20
 
+// Bounds for SeedRequest.RootOverlaySizeBytes when non-zero.
+const (
+	MinRootOverlaySizeBytes uint64 = 64 << 20 // 64 MiB
+	MaxRootOverlaySizeBytes uint64 = 32 << 30 // 32 GiB
+)
+
 // Operations.
 const (
 	// OpHello returns the version, the result of the startup assertions and the
@@ -163,6 +169,10 @@ type SeedRequest struct {
 	// Tmpfs are in-memory file systems of the guest. Their pages are charged to
 	// the child that writes them.
 	Tmpfs []Tmpfs `json:"tmpfs,omitempty"`
+	// RootOverlaySizeBytes, when non-zero, enables a disk-backed writable
+	// overlay on top of the read-only EROFS rootfs with the given size quota
+	// in bytes. Each forked child gets its own unlinked host backing file.
+	RootOverlaySizeBytes uint64 `json:"root_overlay_size_bytes,omitempty"`
 
 	// Cgroup limits the seed: the template's processes run in a cgroup of their
 	// own below forkd's cgroup parent from their first instruction. The pages

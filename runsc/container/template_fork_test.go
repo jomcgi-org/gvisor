@@ -1234,6 +1234,40 @@ func TestGoferlessFilestoresAnonOverlay(t *testing.T) {
 	}
 }
 
+func TestGoferlessFilestoresRootfsHintAnonOverlay(t *testing.T) {
+	rootfs := t.TempDir()
+	anonDir := t.TempDir()
+	c := templateForkFilestoreTestContainer(rootfs, specutils.GoferMountConf{
+		Lower: specutils.Erofs,
+		Upper: specutils.AnonOverlay,
+	})
+	c.Spec.Annotations = map[string]string{
+		sentryapi.RootfsPrefix + "type":    "erofs",
+		sentryapi.RootfsPrefix + "source":  "/image.erofs",
+		sentryapi.RootfsPrefix + "overlay": config.AnonOverlayPrefix + anonDir,
+	}
+	var ovl config.Overlay2
+	if err := ovl.Set("root:self"); err != nil {
+		t.Fatalf("Overlay2.Set: %v", err)
+	}
+
+	files, err := c.createGoferFilestoresGoferless(ovl, &sentryapi.PodMountHints{})
+	if err != nil {
+		t.Fatalf("createGoferFilestoresGoferless: %v", err)
+	}
+	defer closeFiles(files)
+
+	if got, want := len(files), 1; got != want {
+		t.Fatalf("len(files) = %d, want %d", got, want)
+	}
+	if _, err := os.Stat(files[0].Name()); !os.IsNotExist(err) {
+		t.Fatalf("stat anonymous filestore %q = %v, want not exist", files[0].Name(), err)
+	}
+	if _, err := files[0].Write([]byte("ok")); err != nil {
+		t.Fatalf("write anonymous filestore: %v", err)
+	}
+}
+
 func templateForkFilestoreTestContainer(rootfs string, rootfsConf specutils.GoferMountConf) *Container {
 	spec := testutil.NewSpecWithArgs("/bin/true")
 	spec.Root.Path = rootfs

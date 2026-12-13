@@ -92,6 +92,9 @@ func (s *Server) validateSeed(req *SeedRequest) *opError {
 	if req.CPUs < 0 || req.CPUs > 64 {
 		return errf(CodeInvalidArgument, "cpus must be between 0 and 64")
 	}
+	if req.RootOverlaySizeBytes != 0 && (req.RootOverlaySizeBytes < MinRootOverlaySizeBytes || req.RootOverlaySizeBytes > MaxRootOverlaySizeBytes) {
+		return errf(CodeInvalidArgument, "root_overlay_size_bytes must be 0 or between %d and %d", MinRootOverlaySizeBytes, MaxRootOverlaySizeBytes)
+	}
 	// Without a cgroup parent there is nothing to limit with. Startup already
 	// refused that unless unlimited children are allowed.
 	if err := req.Cgroup.validateSeed(s.cg != nil && !s.opt.AllowUnlimitedChildren); err != nil {
@@ -183,21 +186,22 @@ func (s *Server) doSeed(req *SeedRequest) (*SeedInfo, *opError) {
 	}
 	start := time.Now()
 	tmpl, err := s.rt.CreateTemplate(TemplateSpec{
-		ID:               req.SeedID,
-		Dir:              sd.dir,
-		ImagePath:        fmt.Sprintf("/proc/self/fd/%d", sd.image.Fd()),
-		CgroupPath:       cgroupPath,
-		Args:             req.Args,
-		Env:              req.Env,
-		Cwd:              req.Cwd,
-		UID:              req.UID,
-		GID:              req.GID,
-		DropCapabilities: req.DropCapabilities,
-		Tmpfs:            req.Tmpfs,
-		Workers:          workers,
-		CPUs:             cpus,
-		Stdout:           sd.stdout,
-		Stderr:           sd.stderr,
+		ID:                   req.SeedID,
+		Dir:                  sd.dir,
+		ImagePath:            fmt.Sprintf("/proc/self/fd/%d", sd.image.Fd()),
+		CgroupPath:           cgroupPath,
+		Args:                 req.Args,
+		Env:                  req.Env,
+		Cwd:                  req.Cwd,
+		UID:                  req.UID,
+		GID:                  req.GID,
+		DropCapabilities:     req.DropCapabilities,
+		Tmpfs:                req.Tmpfs,
+		RootOverlaySizeBytes: req.RootOverlaySizeBytes,
+		Workers:              workers,
+		CPUs:                 cpus,
+		Stdout:               sd.stdout,
+		Stderr:               sd.stderr,
 	})
 	if err != nil {
 		return fail(errf(CodeInternal, "creating the template: %v", err))
