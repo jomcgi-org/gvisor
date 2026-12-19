@@ -1727,10 +1727,10 @@ func TestTemplateForkBootID(t *testing.T) {
 // child would inherit it, and that a forked child can.
 func TestTemplateRejectsNetworkEndpointsBeforeCheckpoint(t *testing.T) {
 	spec := testutil.NewSpecWithArgs("/busybox", "sh", "-c",
-		"/busybox nc -l -p 5555 -w 1 </dev/null 2>&1 | /busybox sed 's/^/PRE_NC: /'; "+
+		"/busybox timeout 1 /busybox nc -l -p 5555 </dev/null 2>&1 | /busybox sed 's/^/PRE_NC: /'; "+
 			"/busybox echo TEMPLATE_INITIALIZED; exec 3<>/proc/gvisor/checkpoint; echo 1 >&3; "+
 			"/busybox cat <&3 | /busybox grep -qx restore && "+
-			"{ /busybox nc -l -p 5555 -w 1 </dev/null 2>&1 | /busybox sed 's/^/POST_NC: /'; /busybox echo READY; /busybox sleep 3600; }")
+			"{ /busybox timeout 1 /busybox nc -l -p 5555 </dev/null 2>&1 | /busybox sed 's/^/POST_NC: /'; /busybox echo READY; /busybox sleep 3600; }")
 	root, image, cleanup := setupEROFSBusybox(t)
 	t.Cleanup(cleanup)
 	spec.Root.Path = root
@@ -1754,5 +1754,85 @@ func TestTemplateRejectsNetworkEndpointsBeforeCheckpoint(t *testing.T) {
 	}
 	if !strings.Contains(got, "READY") {
 		t.Errorf("child output %q, want READY", got)
+	}
+}
+
+// TestTemplateAllowLoopbackBeforeCheckpoint checks that with AllowLoopback:
+//   - a template can bind and serve on 127.0.0.1 before the checkpoint,
+//   - wildcard (0.0.0.0) binds and non-loopback connects remain refused before
+//     the checkpoint, and
+//   - each forked child talks independently to its inherited 127.0.0.1 server
+//     and can bind 0.0.0.0 after restore.
+func TestTemplateAllowLoopbackBeforeCheckpoint(t *testing.T) {
+	spec := testutil.NewSpecWithArgs("/busybox", "sh", "-c",
+		// Wildcard bind must fail before checkpoint.
+		"/busybox timeout 1 /busybox nc -l -p 5555 </dev/null 2>&1 | /busybox sed 's/^/PRE_WILDCARD: /'; "+
+			// Non-loopback connect must fail before checkpoint.
+			"/busybox nc -w 1 192.0.2.1 80 </dev/null 2>&1 | /busybox sed 's/^/PRE_EXT: /'; "+
+			// Explicit loopback listener must succeed and survive checkpoint+fork.
+			"(/busybox httpd -f -p 127.0.0.1:5556 -h / >/dev/null 2>&1 &); "+
+			"/busybox sleep 0.2; "+
+			"/busybox wget -S -O /dev/null -T 2 http://127.0.0.1:5556/busybox 2>&1 | /busybox sed 's/^/PRE_LO: /'; "+
+			"/busybox echo TEMPLATE_INITIALIZED; exec 3<>/proc/gvisor/checkpoint; echo 1 >&3; "+
+			"/busybox cat <&3 | /busybox grep -qx restore && "+
+			"{ /busybox wget -S -O /dev/null -T 2 http://127.0.0.1:5556/busybox 2>&1 | /busybox sed 's/^/POST_LO: /'; "+
+			"/busybox timeout 1 /busybox nc -l -p 5555 </dev/null 2>&1 | /busybox sed 's/^/POST_WILDCARD: /'; "+
+			"/busybox echo READY; /busybox sleep 3600; }")
+	root, image, cleanup := setupEROFSBusybox(t)
+	t.Cleanup(cleanup)
+	spec.Root.Path = root
+	spec.Mounts = nil
+	spec.Annotations = map[string]string{
+		sentryapi.RootfsPrefix + "type":    erofs.Name,
+		sentryapi.RootfsPrefix + "source":  image,
+		sentryapi.RootfsPrefix + "overlay": config.NoOverlay.String(),
+	}
+	conf := templateForkConf(t)
+	_, bundle, bcleanup, err := testutil.SetupContainer(spec, conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bcleanup)
+	outPath, stdout := openAppendTestFile(t, "template-lo-stdout")
+	_, stderr := openAppendTestFile(t, "template-lo-stderr")
+	defer stdout.Close()
+	defer stderr.Close()
+	tmpl, err := CreateTemplate(conf, TemplateArgs{
+		ID: testutil.RandomContainerID(), Spec: spec, Workers: 1,
+		BundleDir: bundle, AllowLoopback: true, Stdout: stdout, Stderr: stderr,
+	})
+	if err != nil {
+		t.Fatalf("CreateTemplate: %v; stderr: %s", err, readFileForLog(t, stderr.Name()))
+	}
+	t.Cleanup(func() {
+		if err := tmpl.Destroy(); err != nil {
+			t.Errorf("destroy template: %v", err)
+		}
+	})
+
+	preOut := readFileForLog(t, outPath)
+	if !strings.Contains(preOut, "PRE_WILDCARD: ") || !strings.Contains(preOut, "Permission denied") {
+		t.Errorf("template wildcard bind: output %q, want Permission denied", preOut)
+	}
+	if !strings.Contains(preOut, "PRE_EXT: ") || !strings.Contains(preOut, "Network is unreachable") {
+		t.Errorf("template external connect: output %q, want Network is unreachable", preOut)
+	}
+	if !strings.Contains(preOut, "PRE_LO: ") || !strings.Contains(preOut, "200 OK") {
+		t.Errorf("template loopback connect: output %q, want PRE_LO with 200 OK", preOut)
+	}
+
+	for i := range 2 {
+		args := lifecycleForkArgs(t)
+		lifecycleFork(t, tmpl, conf, args)
+		got := readFileForLog(t, args.Stdout.Name())
+		if !strings.Contains(got, "POST_LO: ") || !strings.Contains(got, "200 OK") {
+			t.Errorf("child %d loopback connect: output %q, want POST_LO with 200 OK", i, got)
+		}
+		if strings.Contains(got, "POST_WILDCARD: ") && strings.Contains(got, "Permission denied") {
+			t.Errorf("child %d wildcard bind after restore: output %q, want no Permission denied", i, got)
+		}
+		if !strings.Contains(got, "READY") {
+			t.Errorf("child %d output %q, want READY", i, got)
+		}
 	}
 }

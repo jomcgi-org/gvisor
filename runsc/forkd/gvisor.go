@@ -172,12 +172,13 @@ func (r *GVisorRuntime) CreateTemplate(ts TemplateSpec) (Template, error) {
 	conf := *r.conf
 	conf.CPUNum = ts.CPUs
 	tmpl, err := container.CreateTemplate(&conf, container.TemplateArgs{
-		ID:        ts.ID,
-		Workers:   ts.Workers,
-		Spec:      spec,
-		BundleDir: bundle,
-		Stdout:    ts.Stdout,
-		Stderr:    ts.Stderr,
+		ID:            ts.ID,
+		Workers:       ts.Workers,
+		Spec:          spec,
+		BundleDir:     bundle,
+		AllowLoopback: ts.AllowLoopbackSockets,
+		Stdout:        ts.Stdout,
+		Stderr:        ts.Stderr,
 	})
 	if err != nil {
 		return nil, err

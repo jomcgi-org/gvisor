@@ -305,9 +305,10 @@ type Args struct {
 	// TemplateSandbox is true to create a template sandbox: one that boots,
 	// pauses, and serves SandboxTemplate.Fork on its template socket. See
 	// pkg/sentry/platform/kvm + runsc/boot for the loader-side mechanism.
-	TemplateSandbox   bool
-	TemplateWorkers   int
-	TemplateReadyFile *os.File
+	TemplateSandbox       bool
+	TemplateAllowLoopback bool
+	TemplateWorkers       int
+	TemplateReadyFile     *os.File
 }
 
 // ForkArgs is used to create a new root container by forking a template sandbox.
@@ -797,34 +798,35 @@ func (c *Container) createRoot(conf *config.Config, args Args, sandboxID string)
 		// Start a new sandbox for this container. Any errors after this point
 		// must destroy the container.
 		sandArgs := &sandbox.Args{
-			ID:                  sandboxID,
-			Spec:                args.Spec,
-			BundleDir:           args.BundleDir,
-			ConsoleSocket:       args.ConsoleSocket,
-			UserLog:             args.UserLog,
-			IOFiles:             ioFiles,
-			DevIOFile:           devIOFile,
-			SpecFile:            specFile,
-			MountsFile:          mountsFile,
-			Cgroup:              containerCgroup,
-			CPULimits:           cpuLimits,
-			CloneIntoCgroupFD:   cloneIntoCgroupFD,
-			Attached:            args.Attached,
-			Stdin:               args.Stdin,
-			Stdout:              args.Stdout,
-			Stderr:              args.Stderr,
-			GoferFilestoreFiles: goferFilestores,
-			GoferMountConfs:     c.GoferMountConfs,
-			MountHints:          mountHints,
-			PassFiles:           args.PassFiles,
-			ExecFile:            args.ExecFile,
-			FSRestoreImagePaths: args.FSRestoreImagePaths,
-			FSRestoreDirect:     args.FSRestoreDirect,
-			NoRootContainer:     args.NoRootContainer,
-			NvidiaDriverVersion: nvidiaDriverVersion,
-			TemplateSandbox:     args.TemplateSandbox,
-			TemplateWorkers:     args.TemplateWorkers,
-			TemplateReadyFile:   args.TemplateReadyFile,
+			ID:                    sandboxID,
+			Spec:                  args.Spec,
+			BundleDir:             args.BundleDir,
+			ConsoleSocket:         args.ConsoleSocket,
+			UserLog:               args.UserLog,
+			IOFiles:               ioFiles,
+			DevIOFile:             devIOFile,
+			SpecFile:              specFile,
+			MountsFile:            mountsFile,
+			Cgroup:                containerCgroup,
+			CPULimits:             cpuLimits,
+			CloneIntoCgroupFD:     cloneIntoCgroupFD,
+			Attached:              args.Attached,
+			Stdin:                 args.Stdin,
+			Stdout:                args.Stdout,
+			Stderr:                args.Stderr,
+			GoferFilestoreFiles:   goferFilestores,
+			GoferMountConfs:       c.GoferMountConfs,
+			MountHints:            mountHints,
+			PassFiles:             args.PassFiles,
+			ExecFile:              args.ExecFile,
+			FSRestoreImagePaths:   args.FSRestoreImagePaths,
+			FSRestoreDirect:       args.FSRestoreDirect,
+			NoRootContainer:       args.NoRootContainer,
+			NvidiaDriverVersion:   nvidiaDriverVersion,
+			TemplateSandbox:       args.TemplateSandbox,
+			TemplateAllowLoopback: args.TemplateAllowLoopback,
+			TemplateWorkers:       args.TemplateWorkers,
+			TemplateReadyFile:     args.TemplateReadyFile,
 		}
 		sand, err := sandbox.New(conf, sandArgs)
 		if err != nil {
