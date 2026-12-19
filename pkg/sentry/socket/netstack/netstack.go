@@ -841,6 +841,13 @@ func (s *sock) mapFamily(addr tcpip.FullAddress, family uint16) tcpip.FullAddres
 	return addr
 }
 
+// isExplicitLoopback reports whether addr is a non-unspecified loopback IP
+// address (127.0.0.0/8, ::1, or IPv4-mapped ::ffff:127.0.0.0/104). Wildcard
+// addresses (0.0.0.0, ::, invalid/empty) return false.
+func isExplicitLoopback(addr netip.Addr) bool {
+	return addr.IsValid() && addr.Unmap().IsLoopback()
+}
+
 // Connect implements the linux syscall connect(2) for sockets backed by
 // tpcip.Endpoint.
 func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.Error {
@@ -861,6 +868,9 @@ func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.E
 		return syserr.ErrInvalidArgument
 	}
 	addr = s.mapFamily(addr, family)
+	if t.Kernel().LoopbackSocketsOnly() && !isExplicitLoopback(addr.Addr) {
+		return syserr.ErrNetworkUnreachable
+	}
 
 	// Always return right away in the non-blocking case.
 	if !blocking {
@@ -898,7 +908,7 @@ func (s *sock) Connect(t *kernel.Task, sockaddr []byte, blocking bool) *syserr.E
 
 // Bind implements the linux syscall bind(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
+func (s *sock) Bind(t *kernel.Task, sockaddr []byte) *syserr.Error {
 	if len(sockaddr) < 2 {
 		return syserr.ErrInvalidArgument
 	}
@@ -941,6 +951,10 @@ func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
 		addr = s.mapFamily(addr, family)
 	}
 
+	if t.Kernel().LoopbackSocketsOnly() && !isExplicitLoopback(addr.Addr) {
+		return syserr.ErrPermissionDenied
+	}
+
 	// Issue the bind request to the endpoint.
 	err := s.Endpoint.Bind(addr)
 	if _, ok := err.(*tcpip.ErrNoPortAvailable); ok {
@@ -960,7 +974,13 @@ func (s *sock) Bind(_ *kernel.Task, sockaddr []byte) *syserr.Error {
 
 // Listen implements the linux syscall listen(2) for sockets backed by
 // tcpip.Endpoint.
-func (s *sock) Listen(_ *kernel.Task, backlog int) *syserr.Error {
+func (s *sock) Listen(t *kernel.Task, backlog int) *syserr.Error {
+	if t.Kernel().LoopbackSocketsOnly() {
+		local, err := s.Endpoint.GetLocalAddress()
+		if err != nil || !isExplicitLoopback(local.Addr) {
+			return syserr.ErrPermissionDenied
+		}
+	}
 	if err := s.Endpoint.Listen(backlog); err != nil {
 		return syserr.TranslateNetstackError(err)
 	}
@@ -3448,6 +3468,9 @@ func (s *sock) SendMsg(t *kernel.Task, src usermem.IOSequence, to []byte, flags 
 			return 0, syserr.ErrInvalidArgument
 		}
 		addrBuf = s.mapFamily(addrBuf, family)
+		if t.Kernel().LoopbackSocketsOnly() && !isExplicitLoopback(addrBuf.Addr) {
+			return 0, syserr.ErrNetworkUnreachable
+		}
 
 		addr = &addrBuf
 	}

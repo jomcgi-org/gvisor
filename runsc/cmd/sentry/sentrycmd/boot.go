@@ -245,9 +245,10 @@ type Boot struct {
 	// templateSandbox is true when this boot is for a template sandbox: the
 	// sandbox will boot the kernel + root container, pause, and wait on
 	// the donated template socket for SandboxTemplate.Fork RPCs.
-	templateSandbox bool
-	templateWorkers int
-	templateReadyFD int
+	templateSandbox       bool
+	templateAllowLoopback bool
+	templateWorkers       int
+	templateReadyFD       int
 
 	// templateServerFD is the donated Unix socket fd on
 	// which the template sandbox listens for fork requests. Required when
@@ -321,6 +322,7 @@ func (b *Boot) SetFlags(f *flag.FlagSet) {
 	f.BoolVar(&b.fsRestoreCheckpointGofer, "fs-restore-checkpoint-gofer", false, "if true, -fs-restore-fds is a socket connected to checkpoint gofer")
 	f.IntVar(&b.rootfsUpperTarFD, "rootfs-upper-tar-fd", -1, "file descriptor to the tar file containing the rootfs upper layer changes.")
 	f.BoolVar(&b.templateSandbox, "template-sandbox", false, "set true to boot a template sandbox (internal flag).")
+	f.BoolVar(&b.templateAllowLoopback, "template-allow-loopback", false, "if true, configure lo and allow explicit loopback-only AF_INET/AF_INET6 sockets before the template checkpoint (internal flag).")
 	f.IntVar(&b.templateWorkers, "template-workers", 1, "number of workers forked from the template seed (internal flag).")
 	f.IntVar(&b.templateReadyFD, "template-ready-fd", -1, "template readiness notification FD (internal flag).")
 	f.IntVar(&b.templateServerFD, "template-server-fd", -1, "required FD of a stream socket for the sandbox template server that must be donated to this process when --template-sandbox is true.")
@@ -780,6 +782,7 @@ func (b *Boot) Execute(_ context.Context, f *flag.FlagSet, args ...any) subcomma
 		NoRootContainer:          b.noRootContainer,
 		StartupTimer:             timer,
 		TemplateSandbox:          b.templateSandbox,
+		TemplateAllowLoopback:    b.templateAllowLoopback,
 		TemplateWorkers:          b.templateWorkers,
 		TemplateReadyFD:          b.templateReadyFD,
 		TemplateServerFD:         b.templateServerFD,

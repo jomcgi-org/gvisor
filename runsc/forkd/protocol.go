@@ -173,6 +173,10 @@ type SeedRequest struct {
 	// overlay on top of the read-only EROFS rootfs with the given size quota
 	// in bytes. Each forked child gets its own unlinked host backing file.
 	RootOverlaySizeBytes uint64 `json:"root_overlay_size_bytes,omitempty"`
+	// AllowLoopbackSockets configures lo and permits explicit loopback-only
+	// AF_INET/AF_INET6 binds and connects (127.0.0.0/8, ::1) before the seed
+	// checkpoint while rejecting wildcard and non-loopback endpoints.
+	AllowLoopbackSockets bool `json:"allow_loopback_sockets,omitempty"`
 
 	// Cgroup limits the seed: the template's processes run in a cgroup of their
 	// own below forkd's cgroup parent from their first instruction. The pages

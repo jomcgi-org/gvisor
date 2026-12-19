@@ -130,12 +130,30 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 	}
 
 	nicids := make(map[string]tcpip.NICID)
+	existingByName := make(map[string]tcpip.NICID)
+	for id, info := range n.Stack.NICInfo() {
+		existingByName[info.Name] = id
+	}
 
 	// Collect routes from all links.
 	var routes []tcpip.Route
 
-	// Loopback normally appear before other interfaces.
+	// Loopback normally appear before other interfaces. If a template sandbox
+	// already configured loopback before checkpointing, reuse that NIC so
+	// listeners bound to 127.0.0.1/::1 stay alive while StartForked adds the
+	// child's external links and routes.
 	for _, link := range args.LoopbackLinks {
+		if existingID, ok := existingByName[link.Name]; ok {
+			nicids[link.Name] = existingID
+			for _, r := range link.Routes {
+				route, err := toTcpipRoute(&r, existingID)
+				if err != nil {
+					return err
+				}
+				routes = append(routes, route)
+			}
+			continue
+		}
 		nicID := n.Stack.NextNICID()
 		nicids[link.Name] = nicID
 

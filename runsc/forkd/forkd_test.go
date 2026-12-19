@@ -436,6 +436,36 @@ func TestSeedRootOverlaySizeBytes(t *testing.T) {
 	}
 }
 
+func TestSeedAllowLoopbackSockets(t *testing.T) {
+	e := newEnv(t, nil)
+	path, digest := writeImage(t, e.dir, "loopback rootfs", 0444)
+
+	if _, err := e.client.Seed(&SeedRequest{
+		SeedID:      "s-default",
+		Image:       path,
+		ImageSHA256: digest,
+		Args:        []string{"/a"},
+	}); err != nil {
+		t.Fatalf("Seed(default): %v", err)
+	}
+	if e.rt.templates[0].spec.AllowLoopbackSockets {
+		t.Errorf("default TemplateSpec.AllowLoopbackSockets = true, want false")
+	}
+
+	if _, err := e.client.Seed(&SeedRequest{
+		SeedID:               "s-loopback",
+		Image:                path,
+		ImageSHA256:          digest,
+		Args:                 []string{"/a"},
+		AllowLoopbackSockets: true,
+	}); err != nil {
+		t.Fatalf("Seed(loopback): %v", err)
+	}
+	if !e.rt.templates[1].spec.AllowLoopbackSockets {
+		t.Errorf("loopback TemplateSpec.AllowLoopbackSockets = false, want true")
+	}
+}
+
 func TestForkEnvironmentRules(t *testing.T) {
 	e := newEnv(t, func(o *Options) {
 		o.EnvPrefixes = []string{"ATE_ACTOR_"}

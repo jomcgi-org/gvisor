@@ -95,6 +95,12 @@ type TemplateArgs struct {
 	// PIDFile is the filename where the template sandbox PID will be written.
 	PIDFile string
 
+	// AllowLoopback configures a loopback-only network interface before the
+	// template checkpoint and allows explicit loopback AF_INET/AF_INET6
+	// binds/connects (127.0.0.0/8, ::1) while continuing to reject wildcard
+	// and non-loopback endpoints.
+	AllowLoopback bool
+
 	// Stdout and Stderr are used as the template root stdio. They must be
 	// writable regular files opened with O_APPEND. If nil, os.Stdout and
 	// os.Stderr are used and must satisfy the same constraints. Template stdin
@@ -217,16 +223,17 @@ func CreateTemplate(conf *config.Config, args TemplateArgs) (*Template, error) {
 	defer readyR.Close()
 	defer readyW.Close()
 	c, err := New(conf, Args{
-		ID:                args.ID,
-		Spec:              args.Spec,
-		BundleDir:         args.BundleDir,
-		PIDFile:           args.PIDFile,
-		Stdin:             stdin,
-		Stdout:            stdout,
-		Stderr:            stderr,
-		TemplateSandbox:   true,
-		TemplateWorkers:   args.Workers,
-		TemplateReadyFile: readyW,
+		ID:                    args.ID,
+		Spec:                  args.Spec,
+		BundleDir:             args.BundleDir,
+		PIDFile:               args.PIDFile,
+		Stdin:                 stdin,
+		Stdout:                stdout,
+		Stderr:                stderr,
+		TemplateSandbox:       true,
+		TemplateAllowLoopback: args.AllowLoopback,
+		TemplateWorkers:       args.Workers,
+		TemplateReadyFile:     readyW,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating template container: %w", err)

@@ -50,6 +50,7 @@ type TemplateSpec struct {
 	DropCapabilities     bool
 	Tmpfs                []Tmpfs
 	RootOverlaySizeBytes uint64
+	AllowLoopbackSockets bool
 	Workers              int
 	CPUs                 int
 

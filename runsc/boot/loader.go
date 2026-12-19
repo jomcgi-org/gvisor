@@ -630,9 +630,10 @@ type Args struct {
 	// and sandbox startup. The `Loader` does not take ownership of it.
 	StartupTimer *timing.Timer
 	// TemplateSandbox is set to true to boot a template sandbox.
-	TemplateSandbox bool
-	TemplateWorkers int
-	TemplateReadyFD int
+	TemplateSandbox       bool
+	TemplateAllowLoopback bool
+	TemplateWorkers       int
+	TemplateReadyFD       int
 	// TemplateServerFD is the file descriptor of the Unix socket on which the
 	// template sandbox should listen for SandboxTemplate.Fork RPCs. It is only
 	// consulted when TemplateSandbox is true.
@@ -937,9 +938,21 @@ func New(args Args) (*Loader, error) {
 		LandlockEnabled:     args.Conf.Landlock == config.LandlockEnabled,
 	}
 	if args.TemplateSandbox {
-		// A template guest may create only AF_UNIX sockets until the fork
-		// checkpoint: every child inherits the endpoints it created.
-		l.k.SetUnixSocketsOnly(true)
+		if args.TemplateAllowLoopback {
+			// Allow loopback-only AF_INET/AF_INET6 sockets (127.0.0.0/8, ::1)
+			// before checkpoint so warm local daemons (such as a Bazel JVM
+			// server) can run while wildcard and external endpoints stay
+			// refused. StartRoot configures lo and clears networkArgs before
+			// StartForked attaches the child's external network.
+			l.k.SetLoopbackSocketsOnly(true)
+			l.networkArgs = &sentryapi.CreateLinksAndRoutesArgs{
+				LoopbackLinks: []sentryapi.LoopbackLink{sentryapi.DefaultLoopbackLink},
+			}
+		} else {
+			// A template guest may create only AF_UNIX sockets until the fork
+			// checkpoint: every child inherits the endpoints it created.
+			l.k.SetUnixSocketsOnly(true)
+		}
 	}
 
 	// Create memory file.
@@ -1756,6 +1769,11 @@ func (l *Loader) run() error {
 		if l.networkArgs != nil {
 			if err := l.ConfigureNetwork(l.k.RootNetworkNamespace().Stack()); err != nil {
 				return err
+			}
+			if l.templateSandbox {
+				// Clear template loopback setup args so StartForked can supply
+				// the forked child's external links and routes.
+				l.networkArgs = nil
 			}
 			l.startupTimer.Reached("network configured")
 		}

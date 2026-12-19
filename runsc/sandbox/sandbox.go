@@ -445,9 +445,10 @@ type Args struct {
 	// allows the template's runtime.Clone() call, and StartRoot skips the
 	// network setupNetwork step (the template has no use for a populated
 	// netstack; the post-fork child re-runs cold-boot network setup).
-	TemplateSandbox   bool
-	TemplateWorkers   int
-	TemplateReadyFile *os.File
+	TemplateSandbox       bool
+	TemplateAllowLoopback bool
+	TemplateWorkers       int
+	TemplateReadyFile     *os.File
 }
 
 // ForkArgs contains the host resources needed to fork a child sandbox from a
@@ -1638,6 +1639,9 @@ func (s *Sandbox) createSandboxProcess(conf *config.Config, args *Args) error {
 
 	if args.TemplateSandbox {
 		cmd.Args = append(cmd.Args, "--template-sandbox=true", fmt.Sprintf("--template-workers=%d", args.TemplateWorkers))
+		if args.TemplateAllowLoopback {
+			cmd.Args = append(cmd.Args, "--template-allow-loopback=true")
+		}
 		donations.Donate("template-ready-fd", args.TemplateReadyFile)
 		socketID := rand.Text()
 		path := sentryapi.TemplateServerAddr(conf.RootDir, socketID)

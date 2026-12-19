@@ -323,6 +323,15 @@ type Kernel struct {
 	// +checkatomic
 	unixSocketsOnly atomicbitops.Bool `state:"nosave"`
 
+	// loopbackSocketsOnly restricts AF_INET/AF_INET6 sockets to explicit
+	// loopback addresses (127.0.0.0/8, ::1, ::ffff:127.0.0.0/104) while a
+	// template sandbox initializes. Wildcard binds (0.0.0.0, ::) and
+	// non-loopback peers are rejected so forked children never inherit
+	// externally reachable listeners.
+	//
+	// +checkatomic
+	loopbackSocketsOnly atomicbitops.Bool `state:"nosave"`
+
 	bootIDMu sync.Mutex `state:"nosave"`
 	// bootID is generated on first use and saved across checkpoints.
 	//
@@ -1434,6 +1443,18 @@ func (k *Kernel) SetUnixSocketsOnly(v bool) {
 // family but AF_UNIX.
 func (k *Kernel) UnixSocketsOnly() bool {
 	return k.unixSocketsOnly.Load()
+}
+
+// SetLoopbackSocketsOnly sets whether IP sockets are restricted to explicit
+// loopback addresses.
+func (k *Kernel) SetLoopbackSocketsOnly(v bool) {
+	k.loopbackSocketsOnly.Store(v)
+}
+
+// LoopbackSocketsOnly returns whether IP sockets are restricted to explicit
+// loopback addresses.
+func (k *Kernel) LoopbackSocketsOnly() bool {
+	return k.loopbackSocketsOnly.Load()
 }
 
 // UniqueID returns a unique identifier.

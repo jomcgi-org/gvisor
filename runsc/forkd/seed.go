@@ -198,6 +198,7 @@ func (s *Server) doSeed(req *SeedRequest) (*SeedInfo, *opError) {
 		DropCapabilities:     req.DropCapabilities,
 		Tmpfs:                req.Tmpfs,
 		RootOverlaySizeBytes: req.RootOverlaySizeBytes,
+		AllowLoopbackSockets: req.AllowLoopbackSockets,
 		Workers:              workers,
 		CPUs:                 cpus,
 		Stdout:               sd.stdout,
