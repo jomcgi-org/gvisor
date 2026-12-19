@@ -131,8 +131,10 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 
 	nicids := make(map[string]tcpip.NICID)
 	existingByName := make(map[string]tcpip.NICID)
+	preservedNICs := make(map[tcpip.NICID]bool)
 	for id, info := range n.Stack.NICInfo() {
 		existingByName[info.Name] = id
+		preservedNICs[id] = true
 	}
 
 	// Collect routes from all links.
@@ -145,6 +147,7 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 	for _, link := range args.LoopbackLinks {
 		if existingID, ok := existingByName[link.Name]; ok {
 			nicids[link.Name] = existingID
+			delete(preservedNICs, existingID)
 			for _, r := range link.Routes {
 				route, err := toTcpipRoute(&r, existingID)
 				if err != nil {
@@ -180,6 +183,16 @@ func (n *Network) CreateLinksAndRoutes(args *sentryapi.CreateLinksAndRoutesArgs,
 				return err
 			}
 			routes = append(routes, route)
+		}
+	}
+
+	// Preserve routes for any pre-existing NIC (e.g., loopback initialized in
+	// template mode) that the caller did not replace in args.LoopbackLinks.
+	if len(preservedNICs) > 0 {
+		for _, r := range n.Stack.GetRouteTable() {
+			if preservedNICs[r.NIC] {
+				routes = append(routes, r)
+			}
 		}
 	}
 

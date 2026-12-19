@@ -1652,12 +1652,17 @@ func (l *Loader) seccompFilterOptions(controllerFD int, hostFS filter.HostFSAcce
 	if !madvFree {
 		log.Infof("SECURITY: Host kernel does not support MADV_FREE, falling back to MADV_DONTNEED")
 	}
+	// Private-anonymous memory files (used by template/forked sandboxes) release
+	// guest pages via madvise(MADV_DONTNEED) in pgalloc.MemoryFile.decommitFile.
+	// Allow MADV_DONTNEED in the seccomp filter whenever the memory file uses
+	// private-anonymous mappings, even on hosts that support MADV_FREE.
+	needMadvDontNeed := !madvFree || (l.k != nil && l.k.MemoryFile() != nil && l.k.MemoryFile().IsPrivateAnonymous())
 	return filter.Options{
 		Platform:              l.k.Platform.SeccompInfo(),
 		HostNetwork:           hostnet,
 		HostNetworkRawSockets: hostnet && l.root.conf.EnableRaw,
 		HostFS:                hostFS,
-		NoMadvFree:            !madvFree,
+		NoMadvFree:            needMadvDontNeed,
 		ProcSelfFD:            uint32(l.procSelfFD),
 		ProfileEnable:         l.root.conf.ProfileEnable,
 		NVProxy:               nvproxyEnabled,
